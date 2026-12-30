@@ -1,0 +1,6 @@
+.build/
+out/
+custom-motion/
+__pycache__/
+*.pyc
+.DS_Store

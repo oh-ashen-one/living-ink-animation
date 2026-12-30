@@ -1,0 +1,53 @@
+#pragma once
+#include "core.h"
+struct Track{int n=0,j=0;float pre=0;vector<V> M;vector<V> pinv;void mkpin(){pinv.resize(n);V a{0,0,0};int w=75;for(int i=-w;i<=w;i++)a=a+M[max(0,min(n-1,i))*j];for(int i=0;i<n;i++){pinv[i]=a*(1.f/(2*w+1));pinv[i].y=0;a=a+M[min(n-1,i+w+1)*j]-M[max(0,i-w)*j];}}bool load(const char*f){FILE*F=fopen(f,"rb");if(!F)return false;int h[2];fread(h,4,2,F);fread(&pre,4,1,F);n=h[0];j=h[1];M.resize(n*j);fread(M.data(),12,M.size(),F);fclose(F);for(auto&p:M)p.y*=1.10f;mkpin();return true;}};
+enum{HIP,SP,SP1,NK,HD,HT,LA,LF,LH,LE,RA,RF,RH,RE,LU,LL,LFt,LT,RU,RL,RFt,RT,LTH,RTH,FACE};
+// A figure = a motion track seen through a transform (time shift, offset, scale, mirror in the plane z=mz)
+struct Fig{const Track*m;float dt=0;V off{0,0,0};float sc=1;bool mir=false;float mz=0;float look=0;float yaw=0;bool pin=false;};
+static V J(const Fig&F,int j,float t){const Track&m=*F.m;float f=cl((t+F.dt+m.pre)*60,0,m.n-1.001f);int i=f;V a=mix(m.M[i*m.j+j],m.M[(i+1)*m.j+j],f-i);auto rot=[&](V v){if(F.yaw==0)return v;float c=cosf(F.yaw),q=sinf(F.yaw);return V{v.x*c+v.z*q,v.y,-v.x*q+v.z*c};};if(j==FACE){if(F.mir)a.z=-a.z;return rot(a);}if(F.pin)a=a-m.pinv[i];a=rot(a)*F.sc+F.off;if(F.mir)a.z=2*F.mz-a.z;return a;}
+struct Bone{int a,b;float ra,rb;int n;};
+const Bone B[]={{HIP,SP1,.105f,.125f,20},{SP1,NK,.13f,.045f,18},{NK,HD,.036f,.034f,5},{NK,LA,.040f,.043f,6},{NK,RA,.040f,.043f,6},
+ {LA,LF,.043f,.034f,10},{LF,LH,.034f,.019f,10},{RA,RF,.043f,.034f,10},{RF,RH,.034f,.019f,10},
+ {LU,LL,.075f,.046f,14},{LL,LFt,.045f,.027f,12},{LFt,LT,.032f,.018f,5},{RU,RL,.075f,.046f,14},{RL,RFt,.045f,.027f,12},{RFt,RT,.032f,.018f,5}};const int NB=15,NP=NB+2+20;
+static void frameOf(V d,V&s,V&q){V up=fabsf(d.y)<.9f?V{0,1,0}:V{0,0,1};s=norm(cross(up,d));q=cross(d,s);}
+static V surf(const Fig&F,int b,float t,float u,float th,float lift,V*nn=0){const Bone&k=B[b];V a=J(F,k.a,t),c=J(F,k.b,t),d=norm(c-a),s,q;frameOf(d,s,q);float r=((k.ra+(k.rb-k.ra)*cl(u))+lift)*F.sc;V n=s*cosf(th)+q*sinf(th);if(nn)*nn=n;return mix(a,c,u)+n*r;}
+struct Pose{V a[NP],d[NP];float L[NP],ra[NP],rb[NP];int n[NP],sum;V hc[2];};
+static void capsule(Pose&P,int i,V a,V b,float ra,float rb,int n){P.a[i]=a;V e=b-a;P.L[i]=len(e)+1e-4f;P.d[i]=e*(1/P.L[i]);P.ra[i]=ra;P.rb[i]=rb;P.n[i]=n;P.sum+=n;}
+// Hands: palm + five slightly-too-long fingers grown from the captured wrist, hand and thumb directions.
+static void hand(Pose&P,int i,V w,V e,V th,V el,float t,float curl,u32 s,float sc){V d=norm(e-w);if(len(e-w)<.02f)d=norm(w-el);V sd=norm(th-w-d*dot(th-w,d)),n=cross(d,sd);if(dot(n,V{0,1,0})>0)n=n*-1.f;V kn=w+d*(.082f*sc);capsule(P,i,w,kn,.021f*sc,.030f*sc,7);int q=i+1;
+ for(int f=0;f<5;f++){float c=curl+.16f*sinf(t*.9f+f*1.3f+s)+f*.05f;V b,dd;float l1,l2,r=.0088f;if(f==4){b=w+d*(.03f*sc)+sd*(.026f*sc);dd=norm(d*.75f+sd*.75f);l1=.050f;l2=.040f;r=.0098f;}else{float x=1.5f-f;b=kn+sd*(x*.0195f*sc)-d*(fabsf(x-.5f)*.006f*sc);dd=norm(d+sd*(x*.13f));l1=.062f-.006f*fabsf(x-.5f);l2=.058f-.008f*fabsf(x-.5f);if(f==3)r=.0076f;}
+  V d1=norm(dd*cosf(c)+n*sinf(c)),d2=norm(dd*cosf(c*2.1f)+n*sinf(c*2.1f));V m=b+d1*(l1*sc);capsule(P,q++,b,m,r*sc*1.1f,r*sc,2);capsule(P,q++,m,m+d2*(l2*sc),r*sc,r*sc*.62f,2);}}
+static Pose poseAt(const Fig&F,float t){Pose P;P.sum=0;for(int i=0;i<NB;i++)capsule(P,i,J(F,B[i].a,t),J(F,B[i].b,t),B[i].ra*F.sc,B[i].rb*F.sc,B[i].n);
+ hand(P,NB,J(F,LH,t),J(F,LE,t),J(F,LTH,t),J(F,LF,t),t,.26f,1,F.sc);hand(P,NB+11,J(F,RH,t),J(F,RE,t),J(F,RTH,t),J(F,RF,t),t,.22f,5,F.sc);P.hc[0]=P.a[NB]+P.d[NB]*.1f;P.hc[1]=P.a[NB+11]+P.d[NB+11]*.1f;return P;}
+static float skin(const Pose&P,V p,V&n,V&dir){float K=30;bool nh[2]={dot(p-P.hc[0],p-P.hc[0])<.034f,dot(p-P.hc[1],p-P.hc[1])<.034f};if((nh[0]&&dot(p-P.hc[0],p-P.hc[0])<.02f)||(nh[1]&&dot(p-P.hc[1],p-P.hc[1])<.02f))K=150;float sum=1e-9f;n=V{0,0,0};dir=V{0,0,0};float mn=9;
+ for(int i=0;i<NP;i++){if(i>=NB&&!nh[(i-NB)/11])continue;V q=p-P.a[i];float h=cl(dot(q,P.d[i])/P.L[i]);V e=q-P.d[i]*(h*P.L[i]);float l=len(e)+1e-5f,d=l-(P.ra[i]+(P.rb[i]-P.ra[i])*h)*.90f;mn=min(mn,d);if(d>.22f)continue;float w=expf(-d*K);sum+=w;n=n+e*(w/l);V bd=P.d[i];if(bd.y>0&&i<NB)bd=bd*-1.f;dir=dir+bd*w;}
+ n=norm(n);dir=norm(dir);return sum>1e-8f?-logf(sum)/K:mn;}
+// Coming apart: strokes let go one by one from the feet up, drift off like ash and fade. un 0 = whole, 1 = gone.
+static float letGo(float un,float y,u32 g){if(un<=0)return 0;return cl((un*1.80f-(.85f*cl(y/2.1f)+.40f*R(g,91)))/.55f);}
+static V blow(const Fig&F,V p,float t,u32 s,float me){if(me<=0)return p;V c=nv(V{p.x*1.5f,p.y*1.2f-t*.35f,p.z*1.5f+2}),c2=nv(V{p.x*.5f+9,p.y*.5f-t*.2f,p.z*.5f});float m=me*sqrtf(me);V dv=(c*.55f+c2*.9f+V{(R(s,92)-.5f)*.5f,.45f+.8f*R(s,93),(R(s,94)-.5f)*.5f})*m;float tw=-dot(dv,cam.f);if(tw>0)dv=dv+cam.f*(tw*1.1f);return p+dv;}
+static V shade(V n,V p,float h,float dim){V v=norm(cam.o-p),sun=norm(md.key-p);float rim=powf(1-cl(fabsf(dot(n,v))),1.6f),k=cl(dot(n,sun)*.5f+.5f);V fl=norm(cam.r*-.75f+cam.u*.5f-cam.f*.5f),f2=norm(cam.r*.9f+cam.u*.1f-cam.f*.45f);
+ float a=cl(dot(n,fl)),b=cl(dot(n,f2));float tz=N3(p.x*3.1f,p.y*2.3f,p.z*3.1f+h*.4f);V c=mix(VIO*.16f,INK,.45f)+mix(md.fillA,VIO*1.3f,ss(.45f,.7f,tz))*(a*a*a*.42f)+md.fillB*(b*b*b*.26f)+mix(md.rimA,md.rimB,h)*(powf(rim,1.35f)*(.12f+k*k)*1.0f);return c*(dim*md.body);}
+static void body(Out&o,const Fig&F,float t,int cnt,float dim,float al,float un,u32 salt,int th,int nth,const V*tint=0){Pose P=poseAt(F,t);
+ for(int i=th;i<cnt;i+=nth){u32 s=H(i+salt*99991);float pick=R(s,2)*P.sum;int b=0;while(b<NP-1&&pick>P.n[b])pick-=P.n[b++];bool fin=b>=NB;
+  float u0,u1,fd;u32 g;life(s,t,.6f+.7f*R(s,3),u0,u1,fd,g);bool under=i%5<2;float u=R(g,4),tt=R(g,5)*6.2832f;V ss_,qq;frameOf(P.d[b],ss_,qq);V n=ss_*cosf(tt)+qq*sinf(tt),dr;V sd=P.a[b]+P.d[b]*(u*P.L[b])+n*(P.ra[b]+(P.rb[b]-P.ra[b])*u);float d=skin(P,sd,n,dr);if(d<-.045f*F.sc)continue;sd=sd-n*d;
+  float Ln=(fin?.030f+.045f*R(g,6):(.10f+.22f*R(g,6))*(b>=5?.75f:1))*(under?.8f:1)*F.sc,lift=(under?-.004f:.003f+.008f*R(g,9))*(fin?.25f:1)*F.sc;float tw=(fin?.15f:.55f)+(fin?.3f:.9f)*(N3(sd.x*3,sd.y*2.2f-t*.25f,sd.z*3)-.5f)*2;V p[12];float w[12];V n0=n;float bw=(under?.018f:.0022f+.0105f*powf(R(g,7),2.6f))*(fin?.34f:b>=5?.75f:1)*F.sc;
+  V c=sd;for(int k=0;k<12;k++){p[k]=c+n*lift;if(k==5)n0=n;V side=cross(n,dr);V st=norm(dr*cosf(tw)+side*sinf(tw));c=c+st*(Ln/11);float dd=skin(P,c,n,dr);c=c-n*dd;tw+=.05f*sinf(t*.9f+c.y*7);}
+  V v=norm(cam.o-p[5]);if(dot(n0,v)<-.25f)continue;float me=letGo(un,p[0].y,g);if(me>=1)continue;
+  for(int k=0;k<12;k++){p[k]=blow(F,p[k],t-k*.016f,g,me);w[k]=bw*(.30f+.70f*sinf(3.1416f*min(1.f,.10f+k/11.f*.97f)))*(1-me*.6f);}
+  float hh=R(g,10);V col;if(under)col=mix(INK*.4f,VIO*.12f,hh)*dim;else{col=shade(n0,p[5],hh,dim)*(.35f+1.25f*powf(R(g,11),1.6f));if(R(g,12)<.05f)col=pal(.2f+.8f*R(g,13))*(.30f*dim*md.body);}if(tint)col=under?*tint*.03f:*tint*((.12f+1.1f*powf(1-cl(fabsf(dot(n0,v))),1.5f))*(.3f+.9f*R(g,11)));
+  o.add(p,w,12,col,al*fd*(under?.96f:.90f)*(1-me*(under?1.f:me)),u0,u1,0,under?.05f:.26f+.28f*R(g,14),g);}}
+static void ribbons(Out&o,const Fig&F,float t,int cnt,float dim,float al,float un,float opn,int th,int nth){ // a gown woven from the body's own past positions; opn 0 = open at the front, 1 = closed
+ V fc{0,0,0};for(int q=-3;q<=3;q++){V h=J(F,LU,t+q*.12f)-J(F,RU,t+q*.12f);V x=cross(h,V{0,1,0});if(F.mir)x=x*-1.f;fc=fc+norm(x);}fc=norm(fc);const int bm[6]={0,1,6,8,3,4};
+ for(int i=th;i<cnt;i+=nth){u32 s=H(i+555001);float r=R(s,2);int b=bm[r<.34f?0:r<.60f?1:r<.70f?2:r<.80f?3:r<.90f?4:5];float u0,u1,fd;u32 g;life(s,t,1.5f+1.6f*R(s,3),u0,u1,fd,g);
+  float u=R(g,4),tt=R(g,5)*6.2832f;V n0;float me=letGo(un,surf(F,b,t,u,tt,0,&n0).y-.55f,g);if(me>=1)continue;float open=1;if(b<2&&R(s,20)<.72f){open=1-ss(.0f,.5f,dot(n0,fc))*(1-opn);if(open<.02f)continue;}bool torso=b<2,arm=b==6||b==8;float Ln=(torso?1.25f:arm?.75f:1.25f)*(.55f+.65f*R(g,6));V p[RP];float w[RP];float bw=.0022f+.020f*powf(R(g,7),2.8f);
+  for(int k=0;k<RP;k++){float q=k/float(RP-1),lag=q*Ln*.85f;V n;V a=surf(F,b,t-lag,u,tt+q*.5f,-.01f,&n);n.y=0;float drop=(torso?.98f:arm?.62f:1.05f)*Ln*powf(q,1.1f);float wv=sinf(tt*3+q*5.5f-t*2.3f)*.5f+sinf(tt*5-q*3+t*1.4f)*.3f;V c=nv(V{a.x*.9f+tt*.25f,a.y*.9f-t*.4f,q*1.3f+tt*.3f});
+   p[k]=a+V{0,-drop,0}-fc*(.16f*q*q)+n*((.05f+.30f*q)*q+wv*.07f*q)+c*(.26f*q*q);float fl=.012f+.02f*R(g,8);if(p[k].y<fl){float e=fl-p[k].y;p[k]=p[k]-fc*(e*.75f);p[k].x+=n.x*e*.55f;p[k].y=fl+.03f*e*(1+wv);}
+   p[k]=blow(F,p[k],t-k*.03f,g,me);w[k]=bw*(1-.70f*q)*(.4f+.6f*ss(0,.15f,q))*(1-.6f*me);}
+  V n=norm(n0+V{0,.1f,0});float z=R(g,12),br=.12f+1.2f*powf(R(g,11),2.7f);V col=(shade(n,p[6],R(g,10),dim)+mix(VIO,md.fillA,ss(.4f,.6f,N3(tt*.8f,u*2,t*.15f)))*(.07f*md.body))*br;if(z<.16f)col=pal(.1f+.8f*R(g,13))*(.28f*dim*md.body);o.add(p,w,RP,col,.9f*fd*open*al*(1-me*me),u0,u1,0,.28f+.32f*R(g,14),g);}}
+static V headAt(const Fig&F,float t){return mix(J(F,HD,t),J(F,HT,t),.70f);}
+static void head(Out&o,const Fig&F,float t,int cnt,float dim,float al,float un,float spinT,int th,int nth){V c=headAt(F,t),f=norm(J(F,FACE,t)),v=norm(cam.o-c);f=norm(mix(f,v,F.look));c=c+f*(.075f*F.sc);V s=norm(cross(V{0,1,0},f)),q=cross(f,s);float rad=.185f*F.sc;const float bb=.27f;float near=1-ss(.9f,2.6f,len(cam.o-c));int tot=cnt*(1+2.2f*near);float thin=1-.52f*near;bool back=dot(f,v)<0;
+ for(int i=th;i<tot;i+=nth){u32 sd=H(i+777013);float extra=i<cnt?1:cl(tot-i,0,60)/60.f;float u0,u1,fd;u32 g;life(sd,t,.7f+.7f*R(sd,3),u0,u1,fd,g);int kind=i%12;bool bk=kind<3,wild=kind==3;float me=letGo(un,R(g,95)*2,g);if(me>=1)continue;float r0=.05f+.95f*powf(R(g,4),.65f),a0=R(g,5)*6.2832f,spin=-spinT;V p[12];float w[12];float ph=2*(a0+logf(r0)/bb),band=.5f+.5f*cosf(ph);
+  for(int k=0;k<12;k++){float d=k/11.f*(.45f+.75f*R(g,6))*(r0<.16f?2.6f:1),r=r0*expf(-bb*d),a=a0+d;if(bk)r=r0;if(wild){r=.98f+.34f*R(g,7)*R(g,7)+.07f*sinf(a*2+t*.7f);a=a0+d*2.2f;}a+=spin*(wild?.35f:1);float dome=bk?-.16f-(back?.45f*sqrtf(max(0.f,1-r*r)):0):wild?-.15f:.55f*sqrtf(max(0.f,1-r*r))-.55f*expf(-r*r*9)+.07f*cosf(ph);
+   float wob=1+.07f*sinf(a*3+t*1.7f)*r;V l=nv(V{a*.7f,r*3,t*.8f});p[k]=c+(s*(cosf(a)*r*.94f*wob)+q*(sinf(a)*r*1.12f*wob)+f*dome)*rad+l*((wild?.03f:.003f)*F.sc);p[k]=blow(F,p[k],t-k*.02f,g,me);w[k]=(bk?.017f:wild?.0016f:.0022f+.0085f*R(g,8)*(.25f+r0))*(1-.55f*k/11.f)*F.sc*thin;}
+  float eye=expf(-r0*r0*42);V hue=mix(mix(TEA,MAG,ss(.25f,.6f,N3(a0*1.1f,r0*3,t*.2f))),mix(ORA,GOL,R(g,10)),ss(.35f,.8f,R(g,9)));V col=bk?mix(INK*.6f,VIO*.25f,back?R(g,9):0):mix(INK,hue*.75f,ss(.45f,.95f,band))*(.45f+.9f*R(g,11));if(!bk)col=col+mix(ORA,CRE,eye)*(eye*1.5f)+mix(ORA,GOL,R(g,12))*(ss(.80f,1.f,r0)*.24f);if(wild)col=mix(GOL,MAG,R(g,9))*.34f;
+  o.add(p,w,12,col*dim,(bk?.97f:.94f)*fd*al*extra*(1-me*me),u0,u1,eye>.6f?.4f:0,bk?.02f:.20f,g);}}
